@@ -1,0 +1,591 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -------------------------------------------------------------
+// ENUMS
+// -------------------------------------------------------------
+
+enum UserRole {
+  DOCTOR
+  CLINIC_ADMIN
+  STAFF
+}
+
+enum PatientGender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum AllergySeverity {
+  MILD
+  MODERATE
+  SEVERE
+}
+
+enum VerificationStatus {
+  DRAFT
+  PENDING
+  VERIFIED
+  REJECTED
+  ARCHIVED
+}
+
+enum PrecautionType {
+  DIET_RESTRICTION_PATHIYAM
+  CONTRAINDICATION
+  WARNING
+}
+
+enum IntakeTiming {
+  BEFORE_FOOD
+  AFTER_FOOD
+  WITH_FOOD
+  EMPTY_STOMACH
+  BEDTIME
+}
+
+enum ConsultationStatus {
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum DiagnosisType {
+  PRIMARY
+  SECONDARY
+  DIFFERENTIAL
+}
+
+enum PrescriptionStatus {
+  DRAFT
+  APPROVED
+  DISPENSED
+}
+
+enum FollowUpStatus {
+  SCHEDULED
+  COMPLETED
+  MISSED
+  CANCELLED
+}
+
+enum FollowUpPriority {
+  NORMAL
+  HIGH
+}
+
+enum TreatmentConditionStatus {
+  UNDER_TREATMENT
+  FOLLOW_UP
+  RECOVERED
+  NEW
+}
+
+// -------------------------------------------------------------
+// 1. TENANCY & AUTHENTICATION
+// -------------------------------------------------------------
+
+model Clinic {
+  id                 String         @id @default(uuid())
+  name               String
+  registrationNumber String?
+  tagline            String?
+  phone              String?
+  email              String?
+  address            String?
+  city               String?
+  state              String?
+  postalCode         String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  users              User[]
+  patients           Patient[]
+  consultations      Consultation[]
+  auditLogs          AuditLog[]
+
+  @@map("clinics")
+}
+
+model User {
+  id           String    @id @default(uuid())
+  clinicId     String
+  email        String    @unique
+  passwordHash String
+  role         UserRole  @default(DOCTOR)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  clinic       Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  doctor       Doctor?
+  auditLogs    AuditLog[]
+
+  @@map("users")
+}
+
+model Doctor {
+  id                 String         @id @default(uuid())
+  userId             String         @unique
+  fullName           String
+  tamilName          String?
+  qualification      String
+  registrationNumber String         @unique
+  specialization     String?
+  phone              String?
+  bio                String?
+  preferredLanguage  String         @default("en")
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  user               User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  consultations      Consultation[]
+  prescriptions      Prescription[]
+  followUps          FollowUp[]
+
+  @@map("doctors")
+}
+
+// -------------------------------------------------------------
+// 2. PATIENTS & HEALTH RECORDS
+// -------------------------------------------------------------
+
+model Patient {
+  id                 String                   @id @default(uuid())
+  clinicId           String
+  patientCode        String                   @unique // e.g. P-1045
+  fullName           String
+  dateOfBirth        DateTime
+  age                Int
+  gender             PatientGender
+  phone              String
+  email              String?
+  address            String?
+  bloodGroup         String?
+  currentCondition   String?                  // e.g. Joint Pain (Vatha Type)
+  treatmentStatus    TreatmentConditionStatus @default(NEW)
+  lastConsultationAt DateTime?
+  additionalNotes    String?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  clinic             Clinic                   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  allergies          PatientAllergy[]
+  medicalHistory     PatientMedicalHistory[]
+  consultations      Consultation[]
+  prescriptions      Prescription[]
+  followUps          FollowUp[]
+
+  @@index([clinicId, patientCode])
+  @@index([fullName])
+  @@index([phone])
+  @@map("patients")
+}
+
+model PatientAllergy {
+  id         String          @id @default(uuid())
+  patientId  String
+  allergen   String
+  reaction   String?
+  severity   AllergySeverity @default(MODERATE)
+  notes      String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  patient    Patient         @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([patientId])
+  @@map("patient_allergies")
+}
+
+model PatientMedicalHistory {
+  id            String   @id @default(uuid())
+  patientId     String
+  conditionName String
+  diagnosisYear Int?
+  isCurrent     Boolean  @default(true)
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  patient       Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([patientId])
+  @@map("patient_medical_history")
+}
+
+// -------------------------------------------------------------
+// 3. SIDDHA MEDICAL KNOWLEDGE BASE
+// -------------------------------------------------------------
+
+model Disease {
+  id                 String             @id @default(uuid())
+  code               String             @unique
+  englishName        String
+  tamilName          String
+  description        String
+  medicalNotes       String?
+  verificationStatus VerificationStatus @default(PENDING)
+  sourceReference    String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  diseaseSymptoms    DiseaseSymptom[]
+  diseaseMedicines   DiseaseMedicine[]
+  diagnoses          Diagnosis[]
+
+  @@index([englishName])
+  @@index([tamilName])
+  @@map("diseases")
+}
+
+model Symptom {
+  id                   String                @id @default(uuid())
+  code                 String                @unique
+  englishName          String
+  tamilName            String
+  description          String?
+  verificationStatus   VerificationStatus    @default(PENDING)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+
+  synonyms             SymptomSynonym[]
+  diseaseSymptoms      DiseaseSymptom[]
+  consultationSymptoms ConsultationSymptom[]
+
+  @@index([englishName])
+  @@index([tamilName])
+  @@map("symptoms")
+}
+
+model SymptomSynonym {
+  id        String   @id @default(uuid())
+  symptomId String
+  synonym   String
+  language  String   @default("Tamil")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  symptom   Symptom  @relation(fields: [symptomId], references: [id], onDelete: Cascade)
+
+  @@index([symptomId])
+  @@index([synonym])
+  @@map("symptom_synonyms")
+}
+
+model DiseaseSymptom {
+  id             String   @id @default(uuid())
+  diseaseId      String
+  symptomId      String
+  isCardinal     Boolean  @default(false)
+  severityWeight Int      @default(1)
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  disease        Disease  @relation(fields: [diseaseId], references: [id], onDelete: Cascade)
+  symptom        Symptom  @relation(fields: [symptomId], references: [id], onDelete: Cascade)
+
+  @@unique([diseaseId, symptomId])
+  @@map("disease_symptoms")
+}
+
+model Medicine {
+  id                  String                @id @default(uuid())
+  code                String                @unique
+  englishName         String
+  tamilName           String
+  alternativeNames    String[]              @default([])
+  formulationType     String                // e.g. Chooranam, Kudineer, Thailam, Parpam, etc.
+  ingredients         String
+  description         String
+  approvedIndications String
+  verificationStatus  VerificationStatus    @default(PENDING)
+  sourceReference     String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  diseaseMedicines    DiseaseMedicine[]
+  instructions        MedicineInstruction[]
+  precautions         MedicinePrecaution[]
+  prescriptionItems   PrescriptionItem[]
+  pathiyam            MedicinePathiyam?
+
+  @@index([englishName])
+  @@index([tamilName])
+  @@map("medicines")
+}
+
+model MedicinePathiyam {
+  id                     String   @id @default(uuid())
+  medicineId             String   @unique
+  foodsAllowed           String[] @default([])
+  foodsToAvoid           String[] @default([])
+  lifestyleInstructions  String[] @default([])
+  specialPrecautions     String[] @default([])
+  additionalInstructions String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  medicine               Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  @@map("medicine_pathiyam")
+}
+
+model DiseaseMedicine {
+  id              String   @id @default(uuid())
+  diseaseId       String
+  medicineId      String
+  indicationNotes String?
+  createdAt       DateTime @default(now())
+
+  disease         Disease  @relation(fields: [diseaseId], references: [id], onDelete: Cascade)
+  medicine        Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  @@unique([diseaseId, medicineId])
+  @@map("disease_medicines")
+}
+
+model MedicineInstruction {
+  id                     String       @id @default(uuid())
+  medicineId             String
+  dosageForm             String       // e.g. Powder, Decoction, Tablet
+  minDose                String
+  maxDose                String
+  unit                   String       // e.g. gm, ml, tablets
+  vehicle                String       // Anupanam: Honey, Warm water, Milk
+  intakeTiming           IntakeTiming @default(AFTER_FOOD)
+  durationNotes          String?
+  prescribedDosage       String?
+  morningInstructions    String?
+  afternoonInstructions  String?
+  nightInstructions      String?
+  frequency              String?
+  treatmentDuration      String?
+  specialInstructions    String?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+
+  medicine               Medicine     @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  @@index([medicineId])
+  @@map("medicine_instructions")
+}
+
+model MedicinePrecaution {
+  id             String         @id @default(uuid())
+  medicineId     String
+  precautionType PrecautionType @default(DIET_RESTRICTION_PATHIYAM)
+  description    String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  medicine       Medicine       @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  @@index([medicineId])
+  @@map("medicine_precautions")
+}
+
+// -------------------------------------------------------------
+// 4. CLINICAL ENCOUNTERS & CONSULTATIONS
+// -------------------------------------------------------------
+
+model Consultation {
+  id                   String                @id @default(uuid())
+  clinicId             String
+  doctorId             String
+  patientId            String
+  consultationNumber   String                @unique // e.g. C-2025-0001
+  consultationDate     DateTime              @default(now())
+  chiefComplaints              String
+  clinicalObservations         String?
+  provisionalDisease           String?               // Optional provisional disease or doctor observation
+  clinicalIntelligenceSnapshot Json?                 // Immutable snapshot: source record IDs, medical knowledge versions, analysis timestamp, algorithm version, and matches
+  naadiNotes                   String?               // Vatham, Pitham, Kapham notes
+  tongueExamination    String?
+  vitals               Json?                 // BP, Pulse, Weight, Temperature
+  status               ConsultationStatus    @default(COMPLETED)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+
+  clinic               Clinic                @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  doctor               Doctor                @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  patient              Patient               @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  notes                ConsultationNote[]
+  symptoms             ConsultationSymptom[]
+  diagnoses            Diagnosis[]
+  prescription         Prescription?
+  followUp             FollowUp?
+
+  @@index([clinicId, consultationDate])
+  @@index([patientId])
+  @@index([doctorId])
+  @@map("consultations")
+}
+
+model ConsultationNote {
+  id             String       @id @default(uuid())
+  consultationId String
+  noteType       String       @default("CLINICAL") // SUBJECTIVE, OBJECTIVE, ASSESSMENT, PLAN
+  content        String
+  createdAt      DateTime     @default(now())
+
+  consultation   Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+
+  @@index([consultationId])
+  @@map("consultation_notes")
+}
+
+model ConsultationSymptom {
+  id                 String       @id @default(uuid())
+  consultationId     String
+  symptomId          String?
+  customSymptomName  String?
+  isAbsent           Boolean      @default(false)
+  severity           Int          @default(5) // 1-10 scale
+  durationDays       Int?
+  notes              String?
+  createdAt          DateTime     @default(now())
+
+  consultation       Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  symptom            Symptom?     @relation(fields: [symptomId], references: [id], onDelete: Restrict)
+
+  @@unique([consultationId, symptomId])
+  @@unique([consultationId, customSymptomName])
+  @@index([consultationId])
+  @@map("consultation_symptoms")
+}
+
+model Diagnosis {
+  id             String        @id @default(uuid())
+  consultationId String
+  diseaseId      String
+  diagnosisType  DiagnosisType @default(PRIMARY)
+  clinicalNotes  String?
+  createdAt      DateTime      @default(now())
+
+  consultation   Consultation  @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  disease        Disease       @relation(fields: [diseaseId], references: [id], onDelete: Restrict)
+
+  @@index([consultationId])
+  @@map("diagnoses")
+}
+
+// -------------------------------------------------------------
+// 5. PRESCRIPTIONS & DISPENSING
+// -------------------------------------------------------------
+
+model Prescription {
+  id                 String             @id @default(uuid())
+  consultationId     String             @unique
+  patientId          String
+  doctorId           String
+  prescriptionNumber String             @unique // e.g. RX-2025-0001
+  status             PrescriptionStatus @default(APPROVED)
+  approvedAt         DateTime?
+  doctorNotes        String?
+  dietAdvice         String?            // General Pathiyam
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  consultation       Consultation       @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  patient            Patient            @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctor             Doctor             @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  items              PrescriptionItem[]
+
+  @@index([patientId])
+  @@index([doctorId])
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id             String       @id @default(uuid())
+  prescriptionId String
+  medicineId     String
+  dosage         String       // e.g. 5g, 1 tablet
+  frequency      String       // e.g. 1-0-1 (Morning and Night)
+  daysCount      Int          // e.g. 15 days
+  vehicle        String       // Anupanam: Honey, Warm water, etc.
+  intakeTiming   IntakeTiming @default(AFTER_FOOD)
+  instructions   String?      // specific intake rules
+  createdAt      DateTime     @default(now())
+
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medicine       Medicine     @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+
+  @@index([prescriptionId])
+  @@map("prescription_items")
+}
+
+// -------------------------------------------------------------
+// 6. FOLLOW-UPS & TREATMENT REVIEWS
+// -------------------------------------------------------------
+
+model FollowUp {
+  id             String            @id @default(uuid())
+  consultationId String?           @unique
+  patientId      String
+  doctorId       String
+  scheduledDate  DateTime
+  status         FollowUpStatus    @default(SCHEDULED)
+  priority       FollowUpPriority  @default(NORMAL)
+  reason         String?
+  reviewNotes    String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  consultation   Consultation?     @relation(fields: [consultationId], references: [id], onDelete: SetNull)
+  patient        Patient           @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctor         Doctor            @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  reviews        TreatmentReview[]
+
+  @@index([patientId])
+  @@index([scheduledDate, status])
+  @@map("follow_ups")
+}
+
+model TreatmentReview {
+  id                 String                   @id @default(uuid())
+  followUpId         String
+  patientCondition   TreatmentConditionStatus @default(UNDER_TREATMENT)
+  recoveryPercentage Int?                     // 0 to 100
+  notes              String?
+  createdAt          DateTime                 @default(now())
+
+  followUp           FollowUp                 @relation(fields: [followUpId], references: [id], onDelete: Cascade)
+
+  @@index([followUpId])
+  @@map("treatment_reviews")
+}
+
+// -------------------------------------------------------------
+// 7. AUDIT LOGGING & REGULATORY COMPLIANCE
+// -------------------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  clinicId   String?
+  userId     String?
+  action     String   // e.g. CREATE, UPDATE, DELETE, LOGIN, EXPORT_PDF
+  entityType String   // e.g. PATIENT, PRESCRIPTION, CONSULTATION
+  entityId   String?
+  changes    Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  clinic     Clinic?  @relation(fields: [clinicId], references: [id], onDelete: SetNull)
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+

@@ -1,0 +1,38 @@
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Dependencies
+**/node_modules/
+
+# Build and cache
+**/dist/
+**/build/
+**/.next/
+**/out/
+**/coverage/
+**/*.tsbuildinfo
+
+# Local databases and backups
+**/*.db
+**/*.db-journal
+**/*.sqlite
+**/*.sqlite3
+**/*.bak
+**/*.backup
+
+# Logs
+*.log
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Deployment
+.vercel/
+.turbo/
+.cache/
